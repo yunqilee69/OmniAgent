@@ -51,6 +51,7 @@ export default defineConfig(async ({ command }): Promise<UserConfig> => {
     sourcemap: true,
   },
   server: {
+    host: '127.0.0.1',
     port: 4318,
     proxy: {
       '/api': {
