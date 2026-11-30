@@ -40,7 +40,6 @@ describe('session trajectory projection', () => {
     expect(response.status).toBe(200);
     const body = await response.json() as {
       events: Array<{ type: string; data: unknown }>;
-      trajectory: { version: number; records: Array<Record<string, unknown>>; timeline: { sequence: unknown[]; time: unknown[] } };
       metrics: unknown;
     };
     expect(body.metrics).toEqual({
@@ -55,22 +54,31 @@ describe('session trajectory projection', () => {
       cache: { inputTokens: 12, cachedInputTokens: 4, count: 1 },
     });
     expect(JSON.stringify(body.metrics)).not.toContain('SECRET');
-    expect(body.trajectory.version).toBe(1);
-    expect(body.trajectory.records.map((record) => record.kind)).toEqual(['input', 'model', 'tool']);
-    expect(body.trajectory.records[0]).toMatchObject({
+    expect(body.events.map((event) => event.type)).toContain('trace/permission.decided');
+    expect(JSON.stringify(body.events)).not.toContain('SECRET');
+    // The trajectory page is a whole-session projection, so it rides its own
+    // route instead of every conversation open.
+    expect(body).not.toHaveProperty('trajectory');
+
+    const trajectoryResponse = await fetch(`${host.address()}/api/workspaces/${workspace.id}/sessions/session/trajectory`);
+    expect(trajectoryResponse.status).toBe(200);
+    const trajectoryBody = await trajectoryResponse.json() as {
+      trajectory: { version: number; records: Array<Record<string, unknown>>; timeline: { sequence: unknown[]; time: unknown[] } };
+    };
+    expect(trajectoryBody.trajectory.version).toBe(1);
+    expect(trajectoryBody.trajectory.records.map((record) => record.kind)).toEqual(['input', 'model', 'tool']);
+    expect(trajectoryBody.trajectory.records[0]).toMatchObject({
       kind: 'input', seq: 0, timestamp: 1000, text: 'SECRET USER CONTENT',
     });
-    expect(body.trajectory.records[1]).toMatchObject({ kind: 'model', text: 'SECRET ASSISTANT CONTENT' });
-    expect(body.trajectory.records[2]).toMatchObject({
+    expect(trajectoryBody.trajectory.records[1]).toMatchObject({ kind: 'model', text: 'SECRET ASSISTANT CONTENT' });
+    expect(trajectoryBody.trajectory.records[2]).toMatchObject({
       kind: 'tool', name: 'read_file', durationMs: 17, ok: true, decision: 'allow',
       arguments: '{\n  "file_path": "SECRET ARGUMENT"\n}', output: 'SECRET OUTPUT',
     });
-    expect(body.trajectory.timeline.sequence).toHaveLength(3);
-    expect(body.trajectory.timeline.time).toHaveLength(3);
+    expect(trajectoryBody.trajectory.timeline.sequence).toHaveLength(3);
+    expect(trajectoryBody.trajectory.timeline.time).toHaveLength(3);
     // Permission rule text stays out of the payload; content is served by design.
-    expect(JSON.stringify(body.trajectory)).not.toContain('SECRET METADATA');
-    expect(body.events.map((event) => event.type)).toContain('trace/permission.decided');
-    expect(JSON.stringify(body.events)).not.toContain('SECRET');
+    expect(JSON.stringify(trajectoryBody.trajectory)).not.toContain('SECRET METADATA');
 
     const eventsResponse = await fetch(`${host.address()}/api/workspaces/${workspace.id}/sessions/session/events`);
     expect(eventsResponse.status).toBe(200);

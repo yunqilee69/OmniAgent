@@ -1,4 +1,4 @@
-import { useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import clsx from 'clsx';
 import {
   IconCheckOutlineRegular,
@@ -8,7 +8,7 @@ import {
   StateDot,
   useClipboardCopy,
 } from '../../vendor/primitives/index.ts';
-import { useApp, useSessionEntry } from '../lib/store.ts';
+import { store, shallowEqual, useAppSelector, useSessionEntrySelector } from '../lib/store.ts';
 import type { SessionEntry } from '../lib/store.ts';
 import { translator, type Translate } from '../lib/i18n.ts';
 import { SelectMenu } from './SelectMenu.tsx';
@@ -55,8 +55,30 @@ function ContentSection({ section, t }: { section: RecordSection; t: Translate }
 }
 
 export function TrajectoryView(): ReactNode {
-  const app = useApp();
-  const entry = useSessionEntry();
+  const app = useAppSelector((state) => ({
+    locale: state.locale,
+    workspaceId: state.workspaceId,
+    sessionId: state.sessionId,
+  }), shallowEqual);
+  // The ledger is read-only and large; selecting its fields keeps a streamed
+  // token from re-rendering the whole page while the panel is open.
+  const entry = useSessionEntrySelector((value) => ({
+    draft: value.draft,
+    loaded: value.loaded,
+    error: value.error,
+    trajectory: value.trajectory,
+    trajectoryLoading: value.trajectoryLoading,
+    trajectoryError: value.trajectoryError,
+    events: value.events,
+    audit: value.audit,
+  }), shallowEqual) as unknown as SessionEntry | null;
+  const ready = entry !== null && entry.loaded && !entry.draft;
+  // The projection is a whole-session ledger, so it is fetched only while this
+  // page is mounted. `loadTrajectory` dedupes concurrent requests per session.
+  useEffect(() => {
+    if (!ready || app.workspaceId === null || app.sessionId === null) return;
+    void store.loadTrajectory(app.workspaceId, app.sessionId);
+  }, [ready, app.workspaceId, app.sessionId]);
   return (
     <TrajectoryPanel
       entry={entry}
@@ -99,6 +121,12 @@ export function TrajectoryPanel({ entry, t, hasSession }: TrajectoryPanelProps):
   }
   if (entry === null || !entry.loaded) {
     return <div className={css.empty}><span aria-hidden>◌</span><strong>{entry?.error ? t('Session unavailable') : t('Loading session')}</strong><p>{entry?.error ?? t('Retrieving session history.')}</p></div>;
+  }
+  if (entry.trajectoryError) {
+    return <div className={css.empty}><span aria-hidden>◈</span><strong>{t('Trajectory unavailable')}</strong><p>{entry.trajectoryError}</p></div>;
+  }
+  if (entry.trajectoryLoading && entry.trajectory === null) {
+    return <div className={css.empty}><span aria-hidden>◌</span><strong>{t('Loading trajectory')}</strong><p>{t('Projecting the session ledger.')}</p></div>;
   }
 
   const visibleIds = new Set(visibleRecords.map((record) => record.id));

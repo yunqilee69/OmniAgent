@@ -1,4 +1,4 @@
-import { useSyncExternalStore } from 'react';
+import { useRef, useSyncExternalStore } from 'react';
 import { auth, authFetch } from './auth.ts';
 import {
   api as wireApi,
@@ -211,7 +211,10 @@ export interface SessionEntry {
   turns: TurnMeta[];
   events: unknown[];
   audit: unknown[];
+  /** The read-only trajectory projection, loaded only while its panel is open. */
   trajectory: unknown;
+  trajectoryLoading: boolean;
+  trajectoryError: string;
   metrics: SessionMetrics | null;
   loaded: boolean;
   loading: boolean;
@@ -508,6 +511,8 @@ function emptyEntry(): SessionEntry {
     events: [],
     audit: [],
     trajectory: null,
+    trajectoryLoading: false,
+    trajectoryError: '',
     metrics: null,
     loaded: false,
     loading: false,
@@ -698,6 +703,8 @@ export class AppStore {
   /** The page's one configuration read, so a draft waits for it instead of racing it. */
   private bootstrapTask: Promise<void> = Promise.resolve();
   private readonly sessionRequests = new Map<string, number>();
+  /** Sessions whose trajectory projection is already being fetched. */
+  private readonly trajectoryRequests = new Set<string>();
   private permissionRequest = 0;
   private subagentsRefreshedAt = 0;
   private draftSequence = 0;
@@ -782,6 +789,7 @@ export class AppStore {
     this.reconciledTurns.clear();
     for (const timer of this.statusReloads.values()) clearTimeout(timer);
     this.statusReloads.clear();
+    this.trajectoryRequests.clear();
     for (const observer of this.statusObservers.values()) observer.abort();
     this.statusObservers.clear();
     for (const observer of this.observers.values()) observer.abort();
@@ -2133,7 +2141,6 @@ export class AppStore {
         turns: hydratedWithNotices.turns,
         events,
         audit: Array.isArray(body.audit) ? body.audit : [],
-        trajectory: body.trajectory ?? null,
         metrics: validateSessionMetrics(body.metrics),
         // The reading arrives with the reload; a payload without a projection
         // (another host owns the turn) keeps the breakdown already on screen.
@@ -2183,6 +2190,30 @@ export class AppStore {
       });
       if (!reconcile && this.isCurrent(workspaceId, sessionId)) this.showAlert(translator(this.state.locale)('Could not load session: {message}', { message }));
       return false;
+    }
+  }
+
+  /**
+   * Load the read-only trajectory projection for the trajectory page.
+   *
+   * The projection is a full-session ledger (aged sessions run to megabytes),
+   * so it is fetched only when that page is actually on screen instead of
+   * riding every conversation open and reconcile. One request per session is
+   * kept in flight; reopening the page reuses what is already loaded.
+   */
+  async loadTrajectory(workspaceId: string, sessionId: string): Promise<void> {
+    const key = sessionKey(workspaceId, sessionId);
+    const entry = this.getEntry(workspaceId, sessionId);
+    if (entry.draft || this.trajectoryRequests.has(key)) return;
+    this.trajectoryRequests.add(key);
+    this.patchEntry(key, { trajectoryLoading: true, trajectoryError: '' });
+    try {
+      const body = await this.api<{ trajectory?: unknown }>(sessionApiPath(workspaceId, sessionId, 'trajectory'));
+      this.patchEntry(key, { trajectory: body.trajectory ?? null, trajectoryLoading: false });
+    } catch (error) {
+      this.patchEntry(key, { trajectoryLoading: false, trajectoryError: (error as Error).message });
+    } finally {
+      this.trajectoryRequests.delete(key);
     }
   }
 
@@ -4006,10 +4037,71 @@ export function useApp(): AppState {
   return useSyncExternalStore(store.subscribe, store.getSnapshot, store.getSnapshot);
 }
 
+/**
+ * Shallow equality for selector results shaped as small object literals.
+ *
+ * Selectors allocate a fresh object per call; without this a chrome component
+ * would treat every store emit as a change and re-render on each streamed
+ * token even though nothing it reads moved.
+ */
+export function shallowEqual<T extends object>(a: T, b: T): boolean {
+  if (Object.is(a, b)) return true;
+  const aRecord = a as Record<string, unknown>;
+  const bRecord = b as Record<string, unknown>;
+  const aKeys = Object.keys(aRecord);
+  if (aKeys.length !== Object.keys(bRecord).length) return false;
+  for (const key of aKeys) {
+    if (!Object.prototype.hasOwnProperty.call(bRecord, key) || !Object.is(aRecord[key], bRecord[key])) return false;
+  }
+  return true;
+}
+
+/**
+ * Subscribe to a slice of the app state instead of the whole snapshot.
+ *
+ * The store replaces its snapshot object on every emit, so `useApp()` re-renders
+ * its consumer for every event — including each streamed token. A selector that
+ * returns a stable value (a primitive, or the same object reference) keeps that
+ * consumer out of the streaming path. The cache is keyed on the snapshot
+ * identity because the store never mutates a published snapshot.
+ *
+ * @param selector - reads the slice. Must be pure.
+ * @param isEqual - compares consecutive results; defaults to `Object.is`.
+ */
+export function useAppSelector<T>(
+  selector: (state: AppState) => T,
+  isEqual: (a: T, b: T) => boolean = Object.is,
+): T {
+  const cache = useRef<{ state: AppState; value: T } | null>(null);
+  const getSelection = (): T => {
+    const state = store.getSnapshot();
+    const previous = cache.current;
+    if (previous !== null && previous.state === state) return previous.value;
+    const value = selector(state);
+    if (previous !== null && isEqual(previous.value, value)) {
+      cache.current = { state, value: previous.value };
+      return previous.value;
+    }
+    cache.current = { state, value };
+    return value;
+  };
+  return useSyncExternalStore(store.subscribe, getSelection, getSelection);
+}
+
+/** {@link useAppSelector} scoped to the selected session's entry. */
+export function useSessionEntrySelector<T>(
+  selector: (entry: SessionEntry) => T,
+  isEqual: (a: T, b: T) => boolean = Object.is,
+): T | null {
+  return useAppSelector<T | null>((state) => {
+    if (state.workspaceId === null || state.sessionId === null) return null;
+    const entry = state.entries[sessionKey(state.workspaceId, state.sessionId)];
+    return entry === undefined ? null : selector(entry);
+  }, (a, b) => (a === null || b === null ? a === b : isEqual(a, b)));
+}
+
 export function useSessionEntry(): SessionEntry | null {
-  const state = useApp();
-  if (state.workspaceId === null || state.sessionId === null) return null;
-  return state.entries[sessionKey(state.workspaceId, state.sessionId)] ?? null;
+  return useSessionEntrySelector((entry) => entry);
 }
 
 export function useT(): Translate {

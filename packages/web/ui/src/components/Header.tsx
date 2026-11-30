@@ -12,7 +12,7 @@ import {
   Tooltip,
 } from '../../vendor/primitives/index.ts';
 import { auth } from '../lib/auth.ts';
-import { store, useApp, useSessionEntry } from '../lib/store.ts';
+import { store, shallowEqual, useAppSelector, useSessionEntrySelector } from '../lib/store.ts';
 import { translator } from '../lib/i18n.ts';
 import { sessionLabel, sessionTrail, subagentRows } from '../lib/subagents.ts';
 import { SubagentTeam } from './SubagentTeam.tsx';
@@ -26,9 +26,25 @@ export function Header({ sidebarOpen, onToggleSidebar, rightOpen, onToggleRight,
   /** Open the shared team board in the side panel. Absent when this session has none. */
   onOpenBoard?: (() => void) | undefined;
 }): ReactNode {
-  const app = useApp();
+  // The header reads session identity and title, never the transcript: a
+  // streamed token must not re-render the crumb, mode label, or team rows.
+  const app = useAppSelector((state) => ({
+    locale: state.locale,
+    sessionId: state.sessionId,
+    workspaceId: state.workspaceId,
+    tab: state.tab,
+    sessions: state.sessions,
+    modes: state.modes,
+  }), shallowEqual);
   const authState = useSyncExternalStore(auth.subscribe, auth.getSnapshot);
-  const entry = useSessionEntry();
+  const entry = useSessionEntrySelector((value) => ({
+    header: value.header,
+    title: value.title,
+    blank: value.blank,
+    draft: value.draft,
+    agent: value.agent,
+    mode: value.mode,
+  }), shallowEqual);
   const t = translator(app.locale);
   const [menuOpen, setMenuOpen] = useState(false);
   const [copied, setCopied] = useState<number | null>(null);

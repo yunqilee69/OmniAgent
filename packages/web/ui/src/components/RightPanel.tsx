@@ -24,7 +24,7 @@ import {
   type MenuEntry,
 } from '../../vendor/primitives/index.ts';
 import { authFetch } from '../lib/auth.ts';
-import { store, useApp } from '../lib/store.ts';
+import { store, shallowEqual, useAppSelector } from '../lib/store.ts';
 import { translator, type Translate } from '../lib/i18n.ts';
 import { workspaceApiPath, type WorkspaceFileEntry } from '../lib/wire.ts';
 import {
@@ -122,7 +122,15 @@ export function RightPanel({ layout, onAction, hasPlan = false, fullscreen, onCl
   refreshToken?: number | undefined;
   onFilesChanged?: ((change: FileMenuChange) => void) | undefined;
 }): ReactNode {
-  const app = useApp();
+  // The dock reads the session identity and workspace list only; selecting the
+  // whole snapshot would pull the panel into every streamed turn.
+  const app = useAppSelector((state) => ({
+    locale: state.locale,
+    workspaceId: state.workspaceId,
+    sessionId: state.sessionId,
+    workspaces: state.workspaces,
+    theme: state.theme,
+  }), shallowEqual);
   const t = useMemo(() => translator(app.locale), [app.locale]);
   const [directory, setDirectory] = useState('');
   const [search, setSearch] = useState('');

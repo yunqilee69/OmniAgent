@@ -30,7 +30,7 @@ import {
   type MenuEntry,
 } from '../../vendor/primitives/index.ts';
 import { DirectoryPicker } from './DirectoryPicker.tsx';
-import { store, sessionKey, useApp } from '../lib/store.ts';
+import { store, sessionKey, shallowEqual, useApp, useAppSelector } from '../lib/store.ts';
 import type { ArchivedSessionSummary } from '../lib/wire.ts';
 import { relativeDate } from '../lib/trajectory.ts';
 import { runningSubagentCounts, sessionRowStatuses, showsRowDot } from '../lib/session-status.ts';
@@ -330,7 +330,44 @@ function NavRow({ icon, label, active, onClick }: { icon: ReactNode; label: stri
 }
 
 export function Sidebar({ drawer, onClose, onBrowseWorkspace }: { drawer: boolean; onClose: () => void; onBrowseWorkspace?: (workspaceId: string) => void }): ReactNode {
-  const app = useApp();
+  // Select only what the list renders. The whole snapshot changes on every
+  // streamed turn, and reading it here re-rendered every row for a token none
+  // of them show.
+  const app = useAppSelector((state) => ({
+    locale: state.locale,
+    workspaceId: state.workspaceId,
+    workspaces: state.workspaces,
+    workspaceError: state.workspaceError,
+    workspacesLoading: state.workspacesLoading,
+    sessions: state.sessions,
+    sessionsByWorkspace: state.sessionsByWorkspace,
+    sessionsLoading: state.sessionsLoading,
+    sessionError: state.sessionError,
+    sessionId: state.sessionId,
+    creatingSession: state.creatingSession,
+    statusBySession: state.statusBySession,
+    tab: state.tab,
+  }), shallowEqual);
+  // The followed turn refines a row's wait state, but only through whether it
+  // is running and which prompt it holds. Fold that to a string so a streamed
+  // delta — same state — does not notify the sidebar.
+  const runKindsKey = useAppSelector((state) => {
+    const parts: string[] = [];
+    for (const [key, entry] of Object.entries(state.entries)) {
+      if (entry.run === undefined) continue;
+      parts.push(`${key}\u0000${entry.run.planReview !== undefined ? 'p' : entry.run.approval !== undefined ? 'a' : 'r'}`);
+    }
+    return parts.join('\u0001');
+  });
+  const runKinds = useMemo(() => {
+    const kinds = new Map<string, 'r' | 'p' | 'a'>();
+    if (runKindsKey === '') return kinds;
+    for (const part of runKindsKey.split('\u0001')) {
+      const [key, kind] = part.split('\u0000') as [string, 'r' | 'p' | 'a'];
+      kinds.set(key, kind);
+    }
+    return kinds;
+  }, [runKindsKey]);
   const t = translator(app.locale);
   const [query, setQuery] = useState('');
   const [searchOpen, setSearchOpen] = useState(false);
@@ -654,15 +691,15 @@ export function Sidebar({ drawer, onClose, onBrowseWorkspace }: { drawer: boolea
                       const selected = active && session.id === app.sessionId;
                       const pinned = session.pinned === true;
                       const menuKey = sessionKey(item.id, session.id);
-                      const entry = app.entries[menuKey];
                       const live = app.statusBySession[menuKey];
+                      const runKind = runKinds.get(menuKey);
                       // The host stream is authoritative; this tab's followed turn
                       // only refines the wait and run state while it is attached.
                       const statuses = sessionRowStatuses({
-                        running: live?.running === true || entry?.run !== undefined,
-                        pending: entry?.run?.planReview !== undefined
+                        running: live?.running === true || runKind !== undefined,
+                        pending: runKind === 'p'
                           ? 'plan-review'
-                          : entry?.run?.approval !== undefined ? 'approval' : live?.pending ?? null,
+                          : runKind === 'a' ? 'approval' : live?.pending ?? null,
                         runningSubagents: subagentCounts.get(session.id) ?? 0,
                         lastTurnFailed: live?.lastTurnFailed === true,
                         completionUnread: live?.completionUnread === true,

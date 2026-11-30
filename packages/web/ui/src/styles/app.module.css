@@ -633,6 +633,13 @@
   display: flex;
   flex-direction: column;
   min-width: 0;
+  /* A long session mounts every turn, and each can hold hundreds of tool
+     cards. Let the browser skip layout, style, and paint for turns that are
+     off screen; the intrinsic size keeps the scrollbar and scroll-follow math
+     stable, and `auto` remembers the last rendered height once a turn has been
+     seen. */
+  content-visibility: auto;
+  contain-intrinsic-size: auto 240px;
 }
 
 .turn + .turn {

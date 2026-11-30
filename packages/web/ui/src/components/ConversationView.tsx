@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import clsx from 'clsx';
 import {
   DisclosureRow,
@@ -449,15 +449,58 @@ function branchFromReply(
   return () => { void store.forkSession(sessionId, workspaceId, messageId); };
 }
 
-function TurnView({ turn, processDisplay, reviewing, locale, t, labels }: {
+interface TurnViewProps {
   turn: DisplayTurn;
   processDisplay: 'collapsed' | 'expanded';
   reviewing: boolean;
   locale: Locale;
   t: Translate;
   labels: MarkdownLabels;
-}): ReactNode {
-  const app = useApp();
+  sessionId: string | null;
+  workspaceId: string | null;
+  /**
+   * The live run snapshot. Its identity changes on every streamed frame, so
+   * including it in the memo comparison keeps the streaming turn re-rendering
+   * while settled turns bail out. `null` for a settled turn.
+   */
+  liveSignal?: unknown;
+}
+
+/** Process/extras hold the transcript's own item objects; their identities move
+ *  only when the store replaces an item, which is exactly what must re-render. */
+function sameItemSequence(a: readonly TranscriptItem[], b: readonly TranscriptItem[]): boolean {
+  if (a === b) return true;
+  if (a.length !== b.length) return false;
+  for (let index = 0; index < a.length; index += 1) {
+    if (a[index] !== b[index]) return false;
+  }
+  return true;
+}
+
+function sameTurnShape(a: DisplayTurn, b: DisplayTurn): boolean {
+  return a.index === b.index && a.live === b.live
+    && a.user === b.user && a.final === b.final
+    && a.startedAt === b.startedAt && a.endedAt === b.endedAt && a.reason === b.reason
+    && a.failure === b.failure && a.retry === b.retry
+    && a.toolCount === b.toolCount && a.goalRound === b.goalRound && a.goalState === b.goalState
+    && sameItemSequence(a.process, b.process) && sameItemSequence(a.extras, b.extras);
+}
+
+function sameTurnView(previous: TurnViewProps, next: TurnViewProps): boolean {
+  return previous.processDisplay === next.processDisplay
+    && previous.reviewing === next.reviewing
+    && previous.locale === next.locale
+    && previous.t === next.t
+    && previous.labels === next.labels
+    && previous.sessionId === next.sessionId
+    && previous.workspaceId === next.workspaceId
+    && previous.liveSignal === next.liveSignal
+    && sameTurnShape(previous.turn, next.turn);
+}
+
+const TurnView = memo(function TurnView({
+  turn, processDisplay, reviewing, locale, t, labels, sessionId, workspaceId,
+}: TurnViewProps): ReactNode {
   const [override, setOverride] = useState<boolean | null>(null);
   const open = override ?? (turn.live || processDisplay === 'expanded');
   const hasProcess = turn.process.length > 0;
@@ -539,7 +582,7 @@ function TurnView({ turn, processDisplay, reviewing, locale, t, labels }: {
             timestamp={turn.final.timestamp}
             usage={turn.final.usage}
             durationSeconds={duration}
-            branch={branchFromReply(turn.final, turn.live, app.sessionId, app.workspaceId)}
+            branch={branchFromReply(turn.final, turn.live, sessionId, workspaceId)}
             locale={locale}
             t={t}
           />
@@ -549,7 +592,7 @@ function TurnView({ turn, processDisplay, reviewing, locale, t, labels }: {
     </div>
     </>
   );
-}
+}, sameTurnView);
 
 export function ConversationView({ entry, processDisplay, onOpenFile }: {
   entry: SessionEntry;
@@ -668,6 +711,9 @@ export function ConversationView({ entry, processDisplay, onOpenFile }: {
               locale={app.locale}
               t={t}
               labels={labels}
+              sessionId={app.sessionId}
+              workspaceId={app.workspaceId}
+              liveSignal={turn.live ? source : null}
             />
           ))}
           {entry.run !== undefined && entry.run.planReview === undefined && (

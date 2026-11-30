@@ -77,6 +77,7 @@ describe('workspace sidebar', () => {
         },
         useMemo: (factory: () => unknown) => factory(),
         useEffect: (effect: () => void) => effect(),
+        useRef: (initial: unknown) => ({ current: initial }),
         useSyncExternalStore: (_subscribe: unknown, getSnapshot: () => unknown) => getSnapshot(),
       };
     });
@@ -271,6 +272,7 @@ describe('workspace sidebar', () => {
         },
         useMemo: (factory: () => unknown) => factory(),
         useEffect: (effect: () => void) => effect(),
+        useRef: (initial: unknown) => ({ current: initial }),
         useSyncExternalStore: (_subscribe: unknown, getSnapshot: () => unknown) => getSnapshot(),
       };
     });
@@ -321,6 +323,7 @@ describe('workspace sidebar', () => {
         },
         useMemo: (factory: () => unknown) => factory(),
         useEffect: (effect: () => void) => effect(),
+        useRef: (initial: unknown) => ({ current: initial }),
         useSyncExternalStore: (_subscribe: unknown, getSnapshot: () => unknown) => getSnapshot(),
       };
     });

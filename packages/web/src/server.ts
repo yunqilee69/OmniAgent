@@ -1512,8 +1512,12 @@ async function route(
       pendingApproval: projectPendingPermission(handle.events),
       todos: projectTodos(handle.events),
       ...await teamBoardProjection(options.store, handle),
+      // The trace ledger ships with the conversation: it carries turn timing and
+      // is small. The trajectory page is a read-only projection of the whole
+      // session that can run to megabytes, so it is served by its own route —
+      // opening or reconciling a conversation never pays for a panel the user
+      // is not looking at.
       events: projectTraceEvents(handle.events),
-      trajectory: projectTrajectory(handle.events),
       metrics: projectSessionMetrics(handle.events),
       // The reading travels with the session so opening a conversation costs no
       // second request, and a turn keeps it current with `run.context` frames.
@@ -1969,6 +1973,10 @@ async function route(
   if (request.method === 'GET' && parts.length === 6 && parts[5] === 'events') {
     const handle = await openSession(options.store, workspace, sessionId);
     return json(response, 200, { events: projectTraceEvents(handle.events) });
+  }
+  if (request.method === 'GET' && parts.length === 6 && parts[5] === 'trajectory') {
+    const handle = await openSession(options.store, workspace, sessionId);
+    return json(response, 200, { trajectory: projectTrajectory(handle.events) });
   }
   if (request.method === 'GET' && parts.length === 6 && parts[5] === 'audit') {
     await openSession(options.store, workspace, sessionId);

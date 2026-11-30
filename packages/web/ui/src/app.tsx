@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
 import clsx from 'clsx';
 import { Button, FishLogo, IconCloseOutlineRegular, IconWarningOutlineRegular } from '../vendor/primitives/index.ts';
 import { sessionKey, store, useApp, useSessionEntry } from './lib/store.ts';
@@ -73,6 +73,13 @@ function SessionPlaceholder({ children }: { children: ReactNode }): ReactNode {
   return <div className={css.sessionPlaceholder}>{children}</div>;
 }
 
+// Once, at module scope: memo keeps a streamed turn from re-rendering the
+// sidebar, header and dock. Their own subscriptions are selectors now, and
+// every handler App passes them is a `useCallback`, so their props stay stable.
+const MemoSidebar = memo(Sidebar);
+const MemoHeader = memo(Header);
+const MemoRightPanel = memo(RightPanel);
+
 export function App(): ReactNode {
   const app = useApp();
   const t = translator(app.locale);
@@ -106,6 +113,15 @@ export function App(): ReactNode {
       return next;
     });
   }, [layoutKey]);
+
+  // Stable handlers keep the memoized chrome (sidebar, header, dock) out of the
+  // per-token re-render: a fresh arrow would defeat its memo on every stream.
+  const closeSidebar = useCallback((): void => { setSidebarOpen(false); }, []);
+  const openWorkspaceBrowser = useCallback((workspaceId: string): void => { setBrowseWorkspaceId(workspaceId); }, []);
+  const toggleSidebar = useCallback((): void => { setSidebarOpen((value) => !value); }, []);
+  const openRight = useCallback((): void => { setRightOpen(true); }, []);
+  const closeRight = useCallback((): void => { setRightOpen(false); setRightFullscreen(false); }, []);
+  const toggleFullscreen = useCallback((): void => { setRightFullscreen((value) => !value); }, []);
 
   useEffect(() => {
     if (booted.current) return;
@@ -168,7 +184,7 @@ export function App(): ReactNode {
   const activePreview = dockTab.kind === 'preview' ? dockTab.resource : null;
 
   /** Follow previewed files through a rename or move, and close them when deleted. */
-  const followFileChange = (change: FileMenuChange): void => {
+  const followFileChange = useCallback((change: FileMenuChange): void => {
     setFileRefreshToken((value) => value + 1);
     if (app.workspaceId === null || app.workspaceId === undefined) return;
     if (change.to === undefined) {
@@ -176,10 +192,10 @@ export function App(): ReactNode {
       return;
     }
     dispatchLayout({ type: 'rename-preview', workspaceId: app.workspaceId, from: change.from, to: change.to });
-  };
+  }, [app.workspaceId, dispatchLayout]);
 
   /** Open one file in a preview tab; absolute links are mapped onto the workspace root. */
-  const openFile = (path: string, options?: { line?: number }): void => {
+  const openFile = useCallback((path: string, options?: { line?: number }): void => {
     if (app.workspaceId === null || app.workspaceId === undefined || path === '') return;
     const root = activeWorkspace?.path ?? '';
     let relative = path;
@@ -206,7 +222,7 @@ export function App(): ReactNode {
     });
     setRightOpen(true);
     store.setTab('conversation');
-  };
+  }, [app.workspaceId, activeWorkspace?.path, activeWorkspaceName, dispatchLayout]);
   const run = entry?.run;
   const planReview = run?.planReview;
   useEffect(() => {
@@ -323,16 +339,16 @@ export function App(): ReactNode {
               if (mobile) setSidebarOpen(false);
             }}
           />
-        ) : <Sidebar drawer={mobile} onClose={() => { setSidebarOpen(false); }} onBrowseWorkspace={(workspaceId) => { setBrowseWorkspaceId(workspaceId); }} />}
+        ) : <MemoSidebar drawer={mobile} onClose={closeSidebar} onBrowseWorkspace={openWorkspaceBrowser} />}
       </div>
-      {drawer && <div className={css.drawerMask} onClick={() => { setSidebarOpen(false); }} />}
+      {drawer && <div className={css.drawerMask} onClick={closeSidebar} />}
 
       <div className={css.main}>
-        <Header
+        <MemoHeader
           sidebarOpen={sidebarOpen}
-          onToggleSidebar={() => { setSidebarOpen((value) => !value); }}
+          onToggleSidebar={toggleSidebar}
           rightOpen={rightActive}
-          onToggleRight={() => { setRightOpen(true); }}
+          onToggleRight={openRight}
           onOpenBoard={boardPlans.length > 0 || board.tasks.length > 0 ? openTeamBoard : undefined}
         />
 
@@ -437,14 +453,14 @@ export function App(): ReactNode {
               onPointerDown={startRightResize}
             />
           )}
-          <RightPanel
+          <MemoRightPanel
             fullscreen={rightFullscreen}
             layout={layout}
             hasPlan={planDocument !== null}
             onAction={handlePanelAction}
-            onClose={() => { setRightOpen(false); setRightFullscreen(false); }}
-            onToggleFullscreen={() => { setRightFullscreen((value) => !value); }}
-            onOpenFile={(path) => { openFile(path); }}
+            onClose={closeRight}
+            onToggleFullscreen={toggleFullscreen}
+            onOpenFile={openFile}
             refreshToken={fileRefreshToken}
             onFilesChanged={followFileChange}
           />
